@@ -1,0 +1,37 @@
+{
+  "name": "@sesame305/human-memory",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "description": "Human-like 5-layer memory architecture skill for AI agents (OpenCode). L0+L2 open-mem capture/episodic, L3a knowledge graph, L3b procedural skills, L3a+ code structure.",
+  "keywords": [
+    "open-mem",
+    "server-memory",
+    "core-memory",
+    "codebase-memory-mcp",
+    "openode",
+    "memory",
+    "knowledge-graph",
+    "mcp",
+    "skill"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+<your-repo-url>"
+  },
+  "homepage": "<your-homepage>",
+  "bugs": {
+    "url": "<your-issues-url>"
+  },
+  "files": [
+    "SKILL.md",
+    "README.md",
+    "LICENSE",
+    "references/"
+  ],
+  "scripts": {
+    "setup": "bash setup.sh",
+    "setup:quick": "bash setup.sh --quick"
+  }
+}
