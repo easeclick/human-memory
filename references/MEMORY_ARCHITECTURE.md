@@ -471,18 +471,127 @@ agentmemory 的 15 个预置 skill 提供了开箱即用的记忆操作能力，
 
 ### 无 Rust 时的替代方案
 
-在没有 `cargo` 的环境中，元记忆层可以部分通过 core-memory-mcp 实现：
+在没有 `cargo` 的环境中（大多数 Node.js/Bun 部署），元记忆层通过 **core-memory-mcp + server-memory 组合** 实现。以下是完整的替代方案：
 
+#### 核心思路
+
+用 server-memory 知识图谱存储"元知识"（关于知识的知识），用 core-memory-mcp 的 reflect/distill 实现反思和抽象。
+
+#### L4 无 Rust 协议
+
+在每个会话的**巩固阶段**（同 L2/L3 巩固循环），额外执行以下步骤：
+
+```markdown
+## L4 Metamemory — Rust-free Consolidation Protocol
+
+### Step 1: Session Reflection
+Call core-memory-mcp reflect() with this prompt:
+  "Reflect on this session:
+   - What new knowledge was learned?
+   - What patterns repeated across tasks?
+   - Were there any contradictions with what was previously known?
+   - What was attempted but failed — what's the knowledge gap?"
+
+### Step 2: Store Metaknowledge
+Save the reflection results to server-memory as entities:
+  memory-kg → create_entities({
+    name: "metaknowledge-<date>",
+    entityType: "metaknowledge",
+    observations: [
+      "Pattern: <repeated pattern>",
+      "Contradiction: <if any>",
+      "Knowledge gap: <what's unknown>",
+      "Schema: <abstract principle learned>"
+    ]
+  })
+
+### Step 3: Distill Core Memories
+If core-memory-mcp available:
+  core-memory-mcp distill()
+  → This clusters related episodic memories into core memories
+  → Result: higher-level abstractions from concrete experiences
+
+### Step 4: Correlation Scan
+Review existing metaknowledge entities:
+  memory-kg → search_nodes("metaknowledge")
+  → Look for cross-session patterns
+  → If same pattern appears 3+ times → it's a validated principle
+  → Promote to a permanent convention:
+    memory-kg → create_entities({
+      name: "convention:<principle-name>",
+      entityType: "convention",
+      observations: ["Validated across <N> sessions"]
+    })
 ```
-core-memory-mcp reflect() —— 定期调用，让 Agent 反思：
-  "这个 session 学到了什么？什么模式在重复出现？
-   有没有矛盾的知识点？"
 
-→ 结果写入 server-memory 知识图谱
-→ 下轮会话通过 context injection 可见
+#### 完整示例
+
+```markdown
+## Example: L4 Consolidation in Action
+
+### Session context
+Agent has been working on 3 separate sessions on a payment microservice.
+
+### L4 Reflection (end of session 3)
+core-memory-mcp → reflect()
+→ Output:
+  "Pattern: Every payment bug involved timeout configuration
+   Contradiction: None found
+   Knowledge gap: Stripe webhook retry mechanism not yet explored
+   Schema: All external service timeouts should be config-driven"
+
+### Store to knowledge graph
+memory-kg → create_entities({
+  name: "metaknowledge-20260315",
+  entityType: "metaknowledge",
+  observations: [
+    "Pattern: Payment bugs center on timeout config",
+    "Schema: External service timeouts should be config-driven",
+    "Knowledge gap: Stripe webhook retry behavior unknown"
+  ]
+})
+
+### Cross-session correlation
+memory-kg → search_nodes("metaknowledge")
+→ Found 3 metaknowledge entities across sessions
+→ All mention "config-driven timeouts"
+→ This is a validated convention!
+
+memory-kg → create_entities({
+  name: "convention:config-driven-external-timeouts",
+  entityType: "convention",
+  observations: [
+    "All external service timeouts MUST be config-driven",
+    "Validated across 3 payment-related sessions",
+    "Established: March 2026"
+  ]
+})
+
+### Next session recovery
+open-mem injects: "...established convention: config-driven timeouts"
+memory-kg → search_nodes("convention")
+→ Found: config-driven-external-timeouts convention
+→ Agent starts the new session already knowing this project convention
 ```
 
-这不完美，但在无 Rust 环境下可用。
+#### 与完整 L4 的对比
+
+| L4 能力 | Rust (mcp-memory-engine) | 无 Rust 替代方案 |
+|---------|--------------------------|-----------------|
+| 矛盾检测 | `get_contradictions()` 自动 | `reflect()` + 人工扫描 metaknowledge |
+| Schema 抽象 | `generate_schemas()` 自动聚类 | `reflect()` 提示 Agent 手动抽象 |
+| 知识盲区 | `get_knowledge_gaps()` 自动追踪 | `reflect()` 中显式记录 gaps |
+| 前瞻记忆 | `store_intention()` 自动触发 | 用 server-memory `create_entities(entityType: "intention")` |
+| 忆源监测 | `get_source_monitoring()` 自动 | `reflect()` 中手动标注来源 |
+| 记忆聚类 | `force_consolidate()` | `core-memory-mcp distill()` |
+| 自动性 | 完全自动 | 需要 Agent 在巩固阶段显式执行 L4 协议 |
+
+#### 关键差异
+
+- **有 Rust**：元记忆层是**被动感知**的——引擎自动检测矛盾、生成抽象、识别盲区
+- **无 Rust**：元记忆层需要 Agent **主动执行** L4 协议——将 reflect() 作为会话巩固流程的固定步骤
+
+**建议**：即使有 Rust 环境，L4 协议的主动反思流程也有价值——它提供了人类可读的解释，而不仅仅是引擎的内部状态。
 
 ---
 

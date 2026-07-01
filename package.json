@@ -9,29 +9,44 @@
     "server-memory",
     "core-memory",
     "codebase-memory-mcp",
-    "openode",
+    "opencode",
     "memory",
     "knowledge-graph",
     "mcp",
-    "skill"
+    "skill",
+    "ai-agent",
+    "cross-session"
   ],
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+<your-repo-url>"
+    "url": "git+https://github.com/easeclick/human-memory.git"
   },
-  "homepage": "<your-homepage>",
+  "homepage": "https://github.com/easeclick/human-memory#readme",
   "bugs": {
-    "url": "<your-issues-url>"
+    "url": "https://github.com/easeclick/human-memory/issues"
   },
+  "engines": {
+    "node": ">=20.0.0",
+    "opencode": ">=1.17.0"
+  },
+  "main": "SKILL.md",
   "files": [
     "SKILL.md",
     "README.md",
     "LICENSE",
-    "references/"
+    "references/",
+    "scripts/",
+    ".open-mem/"
   ],
+  "bin": {
+    "human-memory-setup": "./setup.sh",
+    "human-memory-check": "./scripts/health-check.sh"
+  },
   "scripts": {
     "setup": "bash setup.sh",
-    "setup:quick": "bash setup.sh --quick"
+    "setup:quick": "bash setup.sh --quick",
+    "health-check": "bash scripts/health-check.sh",
+    "uninstall": "bash setup.sh --uninstall"
   }
 }

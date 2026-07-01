@@ -1,0 +1,22 @@
+{
+  "plugin": ["open-mem"],
+  "mcpServers": {
+    "memory-kg": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-memory"],
+      "description": "语义知识图谱 — Entity-Relation-Observation"
+    },
+    "memory-skills": {
+      "type": "stdio",
+      "command": "core-memory",
+      "description": "程序记忆：可复用技能提取与管理 (requires build)"
+    },
+    "memory-code": {
+      "type": "stdio",
+      "command": "codebase-memory-mcp",
+      "description": "代码结构记忆：AST 分析，函数/类/调用链/路由"
+    }
+  },
+  "contextPaths": ["AGENTS.md", "MEMORY_ARCHITECTURE.md"]
+}
