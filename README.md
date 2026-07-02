@@ -1,18 +1,25 @@
-# Human Memory v0.2 — AI Agent 五层类人记忆框架（优化版）
+# Human Memory v0.3 — AI Agent 五层类人记忆框架
 
 为 AI Agent 提供**跨会话**的情景记忆、语义知识、程序技能和元认知能力。
 
-## v0.2 优化亮点
+## 版本演进
 
-| 改进 | v0.1 痛点 | v0.2 方案 |
-|------|-----------|----------|
-| **1 个 MCP 替代 3 个** | server-memory + core-memory-mcp + codebase-memory-mcp 三个独立进程 | **memory-unified**（Rust 单二进制，SQLite 存储） |
-| **零构建依赖** | core-memory-mcp 需要 git clone + npm install + build | `cargo build --release` 一次编译即可 |
-| **1 步会话启动** | 3 步协议：read open-mem + search_nodes + search_graph | **`load_memory_context()`** 一步恢复全部上下文 |
-| **自动去重** | 无去重机制，同一概念可能存两份 | 名称归一化 + 自动合并 observation |
-| **冲突检测** | 无矛盾检测 | **`detect_conflicts()`** 自动扫描否定/肯定矛盾 |
-| **自动合并** | 无合并能力 | **`merge_entities()`** 合并重复实体 |
-| **自动固化** | 手动会话收尾 | **`consolidate()`** 保存状态 + 检测冲突 |
+| 版本 | 亮点 |
+|------|------|
+| v0.1 | 零散 MCP，3 步协议 |
+| v0.2 | memory-unified 单二进制，1 步启动，冲突检测 |
+| **v0.3** | **retain/recall（自动记忆提取+搜索）、memory_edit（CRUD）、scope isolation（--project）、observation 搜索** |
+
+## v0.3 新增
+
+| 新增 | 说明 |
+|------|------|
+| **`retain()`** | 批量保存多个事实，自动去重 — 用于 LLM 提取会话知识后批量写入 |
+| **`recall()`** | 增强搜索，返回相关度评分排名 — 搜索实体名、类型、观察内容 |
+| **`edit_fact()`** | 修改实体名称、类型、增删观察 — 完整 CRUD，无需删重建 |
+| **`delete_fact()`** | 删除实体 |
+| **`--project <name>`** | 按项目隔离记忆库（`~/.config/opencode/memory-{project}.db`） |
+| **Observation 搜索** | `search` 和 `recall` 现在同时搜索实体名、类型和观察内容 |
 
 ## 架构
 
@@ -97,12 +104,30 @@ skill(name="human-memory")
 - 全部已保存技能
 - 未解决的冲突
 
-### 工作中
+### 工作中（v0.3 新协议）
 
 ```markdown
-→ memory-unified → save_fact(name="api-service", entityType="service",
-    observations=["Uses port 8080", "Deployed on k8s"])
+--- 批量保存（LLM 自动提取后推荐）---
+→ memory-unified → retain(facts=[
+    {name="api-service", entityType="service",
+     observations=["Uses port 8080", "Deployed on k8s"]},
+    {name="auth-module", entityType="module",
+     observations=["Uses JWT", "Token expires in 1h"]}
+  ])
 
+--- 记忆召回（带评分排序）---
+→ memory-unified → recall(query="authentication port")
+  → 返回：api-service (score: 0.8), auth-module (score: 0.6)
+
+--- 编辑记忆 ---
+→ memory-unified → edit_fact(name="api-service",
+    addObservations=["Migrated to port 9090"],
+    forgetObservations=["Uses port 8080"])
+
+--- 删除记忆 ---
+→ memory-unified → delete_fact(name="deprecated-service")
+
+--- 技能提取保持不变 ---
 → memory-unified → save_skill(name="debug-timeout", confidence=0.8,
     steps=["1. Check config","2. Trace the call chain"],
     gotchas=["Don't forget to restart after config change"])
@@ -122,19 +147,24 @@ skill(name="human-memory")
 
 ## 工具参考
 
-| 工具 | 说明 | 替代旧组件 |
-|------|------|-----------|
-| `load_memory_context` | 1 步会话启动 | search_nodes + search_graph + open-mem |
-| `save_fact` | 保存事实（自动去重） | create_entities + add_observations |
-| `search` | 统一搜索 | search_nodes + list_skills |
-| `list_entities` | 列出实体 | open_nodes + read_graph |
-| `save_skill` | 提取技能 | core-memory-mcp create_skill |
-| `list_skills` | 浏览技能 | core-memory-mcp list_skills |
-| `create_relation` | 关联实体 | create_relations |
-| `detect_conflicts` | 冲突检测 | 无（新增） |
-| `merge_entities` | 合并重复 | 无（新增） |
-| `consolidate` | 会话固化 | 手动 protocol |
-| `stats` | 统计 | 无（新增） |
+| 工具 | 说明 | 版本 |
+|------|------|------|
+| `load_memory_context` | 1 步会话启动 | v0.2 |
+| `save_fact` | 保存事实（自动去重） | v0.2 |
+| `search` | 统一搜索（含 observation） | v0.2→v0.3 |
+| `list_entities` | 列出实体 | v0.2 |
+| `save_skill` | 提取技能 | v0.2 |
+| `list_skills` | 浏览技能 | v0.2 |
+| `create_relation` | 关联实体 | v0.2 |
+| `detect_conflicts` | 冲突检测 | v0.2 |
+| `merge_entities` | 合并重复 | v0.2 |
+| `consolidate` | 会话固化 | v0.2 |
+| `stats` | 统计 | v0.2 |
+| **`retain`** | **批量保存（自动去重）** | **v0.3** |
+| **`recall`** | **增强搜索 + 评分排名** | **v0.3** |
+| **`edit_fact`** | **编辑实体/观察（CRUD）** | **v0.3** |
+| **`delete_fact`** | **删除实体** | **v0.3** |
+| **`--project`** | **项目隔离（CLI）** | **v0.3** |
 
 ## 项目结构
 

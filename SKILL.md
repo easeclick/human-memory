@@ -1,6 +1,6 @@
 ---
 name: human-memory
-description: "5-layer human-like memory architecture for AI agents (OpenCode). Unified MCP server (memory-unified) replaces 3 separate MCPs — knowledge graph + skills + code structure + conflict detection in one binary. Memory protocol is now 1-step instead of 3-step. Triggers: 'human memory', 'memory system', 'memory architecture', '5-layer memory', '记忆系统', 'load_memory_context'."
+description: "5-layer human-like memory architecture for AI agents (OpenCode). v0.3: retain/recall auto memory + memory_edit (CRUD) + scope isolation. Unified MCP server (memory-unified) replaces 3 separate MCPs — all in one binary. Triggers: 'human memory', 'memory system', 'memory architecture', '5-layer memory', '记忆系统', 'load_memory_context'."
 ---
 
 # Human Memory — 5-Layer Memory Framework (Optimized)
@@ -49,18 +49,42 @@ Now entering a new session. Loading memory context...
    No need to call search_nodes + search_graph + open-mem separately.
 ```
 
-### During Work
+### During Work (Auto Memory Extraction)
 
 ```markdown
-When you learn something:
+When you learn something new:
 → memory-unified → save_fact(name="<entity>", entityType="<type>", observations=["<fact>"])
+
+When you learn multiple things at once (batch):
+→ memory-unified → retain(facts=[
+    {name="<entity>", entityType="<type>", observations=["<fact>"]},
+    {name="<entity2>", observations=["<fact2>"]}
+  ])
+  Using retain() batches saves into one call — use this when extracting
+  structured knowledge from conversation.
+
+When you need to remember something mid-session (recall):
+→ memory-unified → recall(query="<search terms>", limit=10)
+  Returns scored/ranked results. Searches entity names, types, AND observations.
+
+When you need to correct or update a stored fact:
+→ memory-unified → edit_fact(name="<entity>",
+    newName="<rename-to>",          # optional
+    entityType="<new-type>",        # optional
+    addObservations=["<new obs>"],  # optional
+    forgetObservations=["<bad obs>"] # optional
+  )
+
+When a fact is out of date / should be removed:
+→ memory-unified → delete_fact(name="<entity>")
 
 When you solve a non-trivial problem:
 → memory-unified → save_skill(name="<pattern>", confidence=0.7, tags=["<tag1>"], steps=["step1", "step2"], gotchas=["gotcha1"])
 
 When you encounter a conflict:
 → memory-unified → detect_conflicts()
-→ memory-unified → merge_entities(from="duplicate", into="canonical")
+  - To fix: merge_entities(from="duplicate", into="canonical")
+  - To correct: edit_fact(name="<entity>", forgetObservations=["<wrong obs>"])
 ```
 
 ### Session End
@@ -81,26 +105,36 @@ When you encounter a conflict:
 ## Quick Reference
 
 ```
-┌──────────────────────┬────────────────────────────────┬───────────────┐
-│ You want to...       │ Call this                     │ Via           │
-├──────────────────────┼────────────────────────────────┼───────────────┤
-│ Start session        │ load_memory_context()          │ memory-unified │
-│ Save a fact          │ save_fact(name,observations)   │ memory-unified │
-│ Search memory        │ search(query)                  │ memory-unified │
-│ Review last session  │ open-mem auto-inject           │ built-in      │
-│ Extract a skill      │ save_skill(name,steps,...)     │ memory-unified │
-│ Browse skills        │ list_skills(keyword)           │ memory-unified │
-│ Find conflicts       │ detect_conflicts()             │ memory-unified │
-│ Merge duplicates     │ merge_entities(from,into)      │ memory-unified │
-│ End session          │ consolidate(summary,...)       │ memory-unified │
-│ Get stats            │ stats()                        │ memory-unified │
-└──────────────────────┴────────────────────────────────┴───────────────┘
+┌──────────────────────────┬──────────────────────────────────────────────┬───────────────┐
+│ You want to...           │ Call this                                    │ Via           │
+├──────────────────────────┼──────────────────────────────────────────────┼───────────────┤
+│ Start session            │ load_memory_context()                        │ memory-unified │
+│ Save a fact              │ save_fact(name,observations)                 │ memory-unified │
+│ Batch save facts (auto)  │ retain(facts=[{name,obs},...])               │ memory-unified │
+│ Recall / search memory   │ recall(query, limit) ranked results          │ memory-unified │
+│ Search memory (flat)     │ search(query)                                │ memory-unified │
+│ Edit a fact              │ edit_fact(name, newName, addObs, forgetObs)  │ memory-unified │
+│ Delete a fact            │ delete_fact(name)                            │ memory-unified │
+│ Review last session      │ open-mem auto-inject                         │ built-in      │
+│ Extract a skill          │ save_skill(name,steps,...)                   │ memory-unified │
+│ Browse skills            │ list_skills(keyword)                         │ memory-unified │
+│ Find conflicts           │ detect_conflicts()                           │ memory-unified │
+│ Merge duplicates         │ merge_entities(from,into)                    │ memory-unified │
+│ Scope-isolated project   │ --project <name> (CLI flag)                  │ memory-unified │
+│ End session              │ consolidate(summary,...)                     │ memory-unified │
+│ Get stats                │ stats()                                      │ memory-unified │
+└──────────────────────────┴──────────────────────────────────────────────┴───────────────┘
 ```
 
 ## Important Rules
 
 - **DO** call `load_memory_context()` once at session start — it's the single entry point
+- **DO** use `retain()` for batch saves when extracting multiple facts from a single conversation turn
+- **DO** use `recall()` instead of `search()` when you need relevance-ranked results
+- **DO** use `edit_fact()` to correct observations — avoids losing data by re-saving
+- **DO NOT** use `delete_fact()` unless you're sure the entity is no longer needed (prefer `edit_fact(forgetObservations=[])` to remove specific obs)
 - **DO NOT** call tools from old separate MCPs (memory-kg, memory-skills, memory-code) — use memory-unified instead
-- **DO NOT** delete entities unless asked (use `detect_conflicts` + `merge_entities` to resolve issues)
+- **DO NOT** run multiple memory-unified instances against the same DB (SQLite locking)
 - **DO** store atomic observations — one fact per observation string
 - **DO** call `consolidate()` at session end so next session can pick up where you left off
+- **DO** use `--project <name>` when working on isolated project contexts to keep memory separate
