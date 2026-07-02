@@ -1,0 +1,52 @@
+{
+  "name": "@sesame305/human-memory",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "description": "Human-like 5-layer memory architecture skill for AI agents (OpenCode). L0+L2 open-mem capture/episodic, L3a knowledge graph, L3b procedural skills, L3a+ code structure.",
+  "keywords": [
+    "open-mem",
+    "server-memory",
+    "core-memory",
+    "codebase-memory-mcp",
+    "opencode",
+    "memory",
+    "knowledge-graph",
+    "mcp",
+    "skill",
+    "ai-agent",
+    "cross-session"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/easeclick/human-memory.git"
+  },
+  "homepage": "https://github.com/easeclick/human-memory#readme",
+  "bugs": {
+    "url": "https://github.com/easeclick/human-memory/issues"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "opencode": ">=1.17.0"
+  },
+  "main": "SKILL.md",
+  "files": [
+    "SKILL.md",
+    "README.md",
+    "LICENSE",
+    "references/",
+    "scripts/",
+    ".open-mem/"
+  ],
+  "bin": {
+    "human-memory-setup": "./setup.sh",
+    "human-memory-check": "./scripts/health-check.sh"
+  },
+  "scripts": {
+    "setup": "bash setup.sh",
+    "setup:quick": "bash setup.sh --quick",
+    "health-check": "bash scripts/health-check.sh",
+    "uninstall": "bash setup.sh --uninstall"
+  }
+}
