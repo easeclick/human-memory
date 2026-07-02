@@ -1,0 +1,11 @@
+{
+  "plugin": ["open-mem"],
+  "mcpServers": {
+    "memory-unified": {
+      "type": "stdio",
+      "command": "memory-unified",
+      "description": "统一记忆 — 知识图谱 + 技能 + 上下文恢复 + 冲突检测 (替代 server-memory + core-memory-mcp + codebase-memory-mcp)"
+    }
+  },
+  "contextPaths": ["SKILL.md", "references/MEMORY_ARCHITECTURE.md"]
+}
