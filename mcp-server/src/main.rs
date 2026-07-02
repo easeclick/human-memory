@@ -12,12 +12,23 @@ use std::path::Path;
 use std::sync::Mutex;
 
 fn main() {
-    // Determine db path: use MEMORY_DB_PATH env or default
-    let db_path = std::env::var("MEMORY_DB_PATH")
-        .unwrap_or_else(|_| {
-            let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-            format!("{}/.config/opencode/memory.db", home)
-        });
+    let args: Vec<String> = std::env::args().collect();
+    let project = if let Some(pos) = args.iter().position(|a| a == "--project") {
+        args.get(pos + 1).cloned()
+    } else {
+        None
+    };
+
+    let db_path = if let Some(ref proj) = project {
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        format!("{}/.config/opencode/memory-{}.db", home, proj)
+    } else {
+        std::env::var("MEMORY_DB_PATH")
+            .unwrap_or_else(|_| {
+                let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+                format!("{}/.config/opencode/memory.db", home)
+            })
+    };
 
     let storage = match storage::Storage::open(Path::new(&db_path)) {
         Ok(s) => Mutex::new(s),
@@ -73,7 +84,7 @@ fn handle_request(
                 },
                 "serverInfo": {
                     "name": "memory-unified",
-                    "version": "0.2.0"
+                    "version": "0.3.0"
                 }
             }))
         }

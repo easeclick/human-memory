@@ -75,7 +75,11 @@ pub mod tools {
         match tool_name {
             "load_memory_context" => load_memory_context(storage),
             "save_fact" => save_fact(storage, args),
+            "edit_fact" => edit_fact(storage, args),
+            "delete_fact" => delete_fact(storage, args),
             "save_skill" => save_skill(storage, args),
+            "retain" => retain(storage, args),
+            "recall" => recall(storage, args),
             "search" => search(storage, args),
             "list_entities" => list_entities(storage, args),
             "list_skills" => list_skills(storage, args),
@@ -111,6 +115,67 @@ pub mod tools {
                         "observations": { "type": "array", "items": { "type": "string" }, "description": "Atomic facts about this entity" }
                     },
                     "required": ["name", "observations"]
+                }),
+            },
+            ToolDefinition {
+                name: "edit_fact".into(),
+                description: "Edit an existing entity: rename it, change its type, or add/remove observations. Use forget_observations to remove specific ones.".into(),
+                input_schema: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "name": { "type": "string", "description": "Current entity name" },
+                        "newName": { "type": "string", "description": "Optional new name (rename)" },
+                        "entityType": { "type": "string", "description": "Optional new entity type" },
+                        "addObservations": { "type": "array", "items": { "type": "string" }, "description": "Optional observations to add" },
+                        "forgetObservations": { "type": "array", "items": { "type": "string" }, "description": "Optional observations to remove" }
+                    },
+                    "required": ["name"]
+                }),
+            },
+            ToolDefinition {
+                name: "delete_fact".into(),
+                description: "Permanently delete an entity and all its observations from the knowledge graph.".into(),
+                input_schema: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "name": { "type": "string", "description": "Entity name to delete" }
+                    },
+                    "required": ["name"]
+                }),
+            },
+            ToolDefinition {
+                name: "retain".into(),
+                description: "[Auto memory extraction] Batch-save multiple facts at once. Call this periodically during a session to persist knowledge. The agent should extract structured facts from conversation and call retain().".into(),
+                input_schema: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "facts": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "name": { "type": "string", "description": "Entity name" },
+                                    "entityType": { "type": "string", "description": "Type: service | concept | convention | decision | preference | person | organization | tool | bug", "default": "concept" },
+                                    "observations": { "type": "array", "items": { "type": "string" }, "description": "Atomic facts" }
+                                },
+                                "required": ["name", "observations"]
+                            },
+                            "description": "Array of facts to persist"
+                        }
+                    },
+                    "required": ["facts"]
+                }),
+            },
+            ToolDefinition {
+                name: "recall".into(),
+                description: "[Enhanced search] Search entities and skills with scoring/ranking. Returns relevant facts ordered by match strength.".into(),
+                input_schema: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "Search query" },
+                        "limit": { "type": "number", "description": "Max results (default 10)", "default": 10 }
+                    },
+                    "required": ["query"]
                 }),
             },
             ToolDefinition {
@@ -312,6 +377,167 @@ pub mod tools {
             "id": id,
             "name": name,
             "action": if created { "created" } else { "updated (dedup matched existing)" }
+        }))
+    }
+
+    fn edit_fact(storage: &Mutex<Storage>, args: &Value) -> Result<Value, String> {
+        let name = args["name"].as_str().ok_or("Missing required field: name")?;
+        let new_name = args["newName"].as_str();
+        let new_type = args["entityType"].as_str();
+        let add_obs: Vec<String> = args["addObservations"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        let forget_obs: Vec<String> = args["forgetObservations"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+
+        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
+
+        if new_name.is_some() || new_type.is_some() {
+            store.update_entity(name, new_name, new_type)
+                .map_err(|e| format!("DB error: {}", e))?;
+        }
+
+        let target_name = new_name.unwrap_or(name);
+        for obs in &add_obs {
+            let entity = store.find_entity(target_name)
+                .map_err(|e| format!("DB error: {}", e))?
+                .ok_or_else(|| format!("Entity '{}' not found", target_name))?;
+            if !entity.observations.contains(obs) {
+                store.add_observation(entity.id, obs)
+                    .map_err(|e| format!("DB error: {}", e))?;
+            }
+        }
+
+        for obs in &forget_obs {
+            store.delete_observation(target_name, obs)
+                .map_err(|e| format!("DB error: {}", e))?;
+        }
+
+        let updated = store.find_entity(target_name)
+            .map_err(|e| format!("DB error: {}", e))?;
+
+        Ok(serde_json::json!({
+            "status": "updated",
+            "name": target_name,
+            "entity": updated
+        }))
+    }
+
+    fn delete_fact(storage: &Mutex<Storage>, args: &Value) -> Result<Value, String> {
+        let name = args["name"].as_str().ok_or("Missing required field: name")?;
+        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let deleted = store.delete_entity(name).map_err(|e| format!("DB error: {}", e))?;
+        Ok(serde_json::json!({
+            "status": if deleted { "deleted" } else { "not_found" },
+            "name": name
+        }))
+    }
+
+    fn retain(storage: &Mutex<Storage>, args: &Value) -> Result<Value, String> {
+        let facts = args["facts"].as_array().ok_or("Missing required field: facts")?;
+        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
+
+        let mut results = Vec::new();
+        for fact in facts {
+            let fname = fact["name"].as_str().unwrap_or("unnamed");
+            let etype = fact["entityType"].as_str().unwrap_or("concept");
+            let obs: Vec<String> = fact["observations"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+
+            if obs.is_empty() {
+                results.push(serde_json::json!({
+                    "name": fname, "status": "skipped", "reason": "no observations"
+                }));
+                continue;
+            }
+
+            match store.create_entity(fname, etype, obs) {
+                Ok((id, created)) => {
+                    results.push(serde_json::json!({
+                        "id": id,
+                        "name": fname,
+                        "action": if created { "created" } else { "updated" }
+                    }));
+                }
+                Err(e) => {
+                    results.push(serde_json::json!({
+                        "name": fname, "status": "error", "reason": e.to_string()
+                    }));
+                }
+            }
+        }
+
+        Ok(serde_json::json!({
+            "results": results,
+            "count": results.len(),
+            "message": format!("Retained {} fact(s). Run consolidate() at session end.", results.len())
+        }))
+    }
+
+    fn recall(storage: &Mutex<Storage>, args: &Value) -> Result<Value, String> {
+        let query = args["query"].as_str().ok_or("Missing required field: query")?;
+        let limit = args["limit"].as_u64().unwrap_or(10) as usize;
+        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
+
+        let entities = store.search_entities(query).map_err(|e| format!("DB error: {}", e))?;
+        let skills = store.list_skills(Some(query)).map_err(|e| format!("DB error: {}", e))?;
+
+        let query_lower = query.to_lowercase();
+        let mut scored_entities: Vec<serde_json::Value> = entities.into_iter().map(|e| {
+            let name_match = e.name.to_lowercase().contains(&query_lower) as u32;
+            let type_match = e.entity_type.to_lowercase().contains(&query_lower) as u32;
+            let obs_matches = e.observations.iter()
+                .filter(|o| o.to_lowercase().contains(&query_lower))
+                .count() as u32;
+            let score = (name_match * 10 + type_match * 5 + obs_matches) as f64 / 10.0;
+            serde_json::json!({
+                "type": "entity",
+                "name": e.name,
+                "entity_type": e.entity_type,
+                "observations": e.observations,
+                "relevance_score": score
+            })
+        }).collect();
+        scored_entities.sort_by(|a, b| {
+            b["relevance_score"].as_f64().unwrap_or(0.0)
+                .partial_cmp(&a["relevance_score"].as_f64().unwrap_or(0.0))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+        let scored_skills: Vec<serde_json::Value> = skills.into_iter().map(|s| {
+            let name_match = s.name.to_lowercase().contains(&query_lower) as u32;
+            let desc_match = s.description.to_lowercase().contains(&query_lower) as u32;
+            let tag_matches = s.tags.iter()
+                .filter(|t| t.to_lowercase().contains(&query_lower))
+                .count() as u32;
+            let step_matches = s.steps.iter()
+                .filter(|st| st.to_lowercase().contains(&query_lower))
+                .count() as u32;
+            let score = (name_match * 10 + desc_match * 5 + tag_matches * 3 + step_matches) as f64 / 10.0;
+            serde_json::json!({
+                "type": "skill",
+                "name": s.name,
+                "description": s.description,
+                "tags": s.tags,
+                "confidence": s.confidence,
+                "relevance_score": score
+            })
+        }).collect();
+
+        let all_results: Vec<serde_json::Value> = scored_entities.into_iter()
+            .chain(scored_skills.into_iter())
+            .take(limit)
+            .collect();
+
+        Ok(serde_json::json!({
+            "results": all_results,
+            "count": all_results.len(),
+            "query": query
         }))
     }
 
