@@ -1,7 +1,7 @@
 [package]
 name = "memory-unified"
-version = "0.2.0"
-description = "Unified memory MCP server for AI agents. Replaces server-memory + core-memory-mcp + adds dedup/conflict detection."
+version = "0.3.0"
+description = "Unified memory MCP server for AI agents. v0.3: retain/recall workflow, memory_edit (CRUD), scope isolation."
 edition = "2021"
 
 [dependencies]
