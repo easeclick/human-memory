@@ -17,7 +17,25 @@ See `references/MEMORY_ARCHITECTURE.md` for the full architecture design.
 | L3a+ | Code Structure | **memory-unified** (MCP) | Entity-based code structure tracking |
 | L4 | Metamemory | **memory-unified** (MCP) | `detect_conflicts`, `merge_entities`, `consolidate` |
 
-**Key difference from v0.1**: One MCP server replaces three (server-memory + core-memory-mcp + codebase-memory-mcp). No build dependencies. Skills stored as entities in the same database.
+**Key difference from v0.1**: One MCP server replaces three. No build dependencies.
+
+## v0.4 — Three-Layer Memory Architecture
+
+**Three storage scopes, two SQLite databases:**
+
+| Scope | DB File | Purpose |
+|-------|---------|---------|
+| `user` | `~/.config/opencode/memory-user.db` | Cross-project user profile — preferences, style, conventions |
+| `project` | `~/.config/opencode/memory-{project}.db` | Project-specific knowledge — entities, facts, skills |
+| session | (in project DB) | Per-session summary via `consolidate()` |
+
+The `scope` parameter on `save_fact`, `retain`, `recall`, `search`, and `list_entities` controls which DB is accessed:
+- **`scope="user"`** — read/write user profile (cross-project)
+- **`scope="project"`** — read/write project memory (default)
+- **`scope="all"`** — search across both (recall, search, list_entities only)
+
+`load_memory_context()` returns both user profile and project context merged.  
+`stats()` and `diagnose()` report across both scopes.
 
 ## Setup
 
@@ -105,36 +123,49 @@ When you encounter a conflict:
 ## Quick Reference
 
 ```
-┌──────────────────────────┬──────────────────────────────────────────────┬───────────────┐
-│ You want to...           │ Call this                                    │ Via           │
-├──────────────────────────┼──────────────────────────────────────────────┼───────────────┤
-│ Start session            │ load_memory_context()                        │ memory-unified │
-│ Save a fact              │ save_fact(name,observations)                 │ memory-unified │
-│ Batch save facts (auto)  │ retain(facts=[{name,obs},...])               │ memory-unified │
-│ Recall / search memory   │ recall(query, limit) ranked results          │ memory-unified │
-│ Search memory (flat)     │ search(query)                                │ memory-unified │
-│ Edit a fact              │ edit_fact(name, newName, addObs, forgetObs)  │ memory-unified │
-│ Delete a fact            │ delete_fact(name)                            │ memory-unified │
-│ Review last session      │ open-mem auto-inject                         │ built-in      │
-│ Extract a skill          │ save_skill(name,steps,...)                   │ memory-unified │
-│ Browse skills            │ list_skills(keyword)                         │ memory-unified │
-│ Find conflicts           │ detect_conflicts()                           │ memory-unified │
-│ Merge duplicates         │ merge_entities(from,into)                    │ memory-unified │
-│ Scope-isolated project   │ --project <name> (CLI flag)                  │ memory-unified │
-│ End session              │ consolidate(summary,...)                     │ memory-unified │
-│ Get stats                │ stats()                                      │ memory-unified │
-└──────────────────────────┴──────────────────────────────────────────────┴───────────────┘
+┌──────────────────────────────┬──────────────────────────────────────────────────────┬───────────────┐
+│ You want to...               │ Call this                                            │ Via           │
+├──────────────────────────────┼──────────────────────────────────────────────────────┼───────────────┤
+│ Start session                │ load_memory_context()                                │ memory-unified │
+│ Save a fact                  │ save_fact(name,observations,scope?)                  │ memory-unified │
+│ Batch save facts (auto)      │ retain(facts=[{name,obs},...],scope?)                │ memory-unified │
+│ Recall / search memory       │ recall(query, limit, scope?) ranked results          │ memory-unified │
+│ Search memory (flat)         │ search(query, scope?)                                │ memory-unified │
+│ Edit a fact                  │ edit_fact(name, newName, addObs, forgetObs, scope?)  │ memory-unified │
+│ Delete a fact                │ delete_fact(name, scope?)                            │ memory-unified │
+│ Save user preference         │ save_fact(name,observations,scope="user")            │ memory-unified │
+│ Review last session          │ open-mem auto-inject                               │ built-in      │
+│ Extract a skill              │ save_skill(name,steps,...)                           │ memory-unified │
+│ Browse skills                │ list_skills(keyword)                                │ memory-unified │
+│ Find conflicts               │ detect_conflicts()                                  │ memory-unified │
+│ Merge duplicates             │ merge_entities(from,into)                           │ memory-unified │
+│ Scope-isolated project       │ --project <name> (CLI flag)                         │ memory-unified │
+│ End session                  │ consolidate(summary,...)                            │ memory-unified │
+│ Health check                 │ diagnose()                                           │ memory-unified │
+│ Get stats (aggregated)       │ stats()                                             │ memory-unified │
+└──────────────────────────────┴──────────────────────────────────────────────────────┴───────────────┘
 ```
+
+### Auto-Save Workflow (v0.4)
+
+The agent should automatically extract and persist knowledge during conversation:
+
+1. **Trigger phrases** — When user says "记住", "别忘了", "remember", "don't forget", "save this", or reveals a preference → immediately call `retain()` or `save_fact(scope="user")` for preferences.
+2. **Periodic extraction** — Every few turns, silently extract structured facts from the conversation and batch-save via `retain()`. Project knowledge → `retain(scope="project")`. User preferences → `retain(scope="user")`.
+3. **Scope discipline** — Project-specific facts (codebase, config, architecture) go to `scope="project"`. Cross-project user facts (preferred tools, style guide, coding style) go to `scope="user"`.
+4. **Session end** — Always call `consolidate()` so next session can pick up seamlessly. The session context lives in project scope.
 
 ## Important Rules
 
-- **DO** call `load_memory_context()` once at session start — it's the single entry point
+- **DO** call `load_memory_context()` once at session start — it's the single entry point (returns user profile + project context)
 - **DO** use `retain()` for batch saves when extracting multiple facts from a single conversation turn
 - **DO** use `recall()` instead of `search()` when you need relevance-ranked results
 - **DO** use `edit_fact()` to correct observations — avoids losing data by re-saving
 - **DO NOT** use `delete_fact()` unless you're sure the entity is no longer needed (prefer `edit_fact(forgetObservations=[])` to remove specific obs)
-- **DO NOT** call tools from old separate MCPs (memory-kg, memory-skills, memory-code) — use memory-unified instead
-- **DO NOT** run multiple memory-unified instances against the same DB (SQLite locking)
 - **DO** store atomic observations — one fact per observation string
 - **DO** call `consolidate()` at session end so next session can pick up where you left off
 - **DO** use `--project <name>` when working on isolated project contexts to keep memory separate
+- **DO** use `scope="user"` for preferences, style, and cross-project facts (they persist across projects)
+- **DO** use `scope="project"` (default) for codebase knowledge, configs, and project-specific facts
+- **DO** call `diagnose()` if the memory system seems unhealthy or for a quick health check
+- **DO NOT** confuse user profile with project knowledge — keep scope discipline

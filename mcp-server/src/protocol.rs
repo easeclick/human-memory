@@ -64,31 +64,32 @@ pub struct ToolDefinition {
 /// Tool implementations
 pub mod tools {
     use super::*;
-    use crate::storage::Storage;
+    use crate::storage::StorageSet;
     use std::sync::Mutex;
 
     pub fn handle_call(
-        storage: &Mutex<Storage>,
+        stores: &Mutex<StorageSet>,
         tool_name: &str,
         args: &Value,
     ) -> Result<Value, String> {
         match tool_name {
-            "load_memory_context" => load_memory_context(storage),
-            "save_fact" => save_fact(storage, args),
-            "edit_fact" => edit_fact(storage, args),
-            "delete_fact" => delete_fact(storage, args),
-            "save_skill" => save_skill(storage, args),
-            "retain" => retain(storage, args),
-            "recall" => recall(storage, args),
-            "search" => search(storage, args),
-            "list_entities" => list_entities(storage, args),
-            "list_skills" => list_skills(storage, args),
-            "create_relation" => create_relation(storage, args),
-            "read_graph" => read_graph(storage),
-            "detect_conflicts" => detect_conflicts(storage),
-            "merge_entities" => merge_entities(storage, args),
-            "consolidate" => consolidate(storage, args),
-            "stats" => stats(storage),
+            "load_memory_context" => load_memory_context(stores),
+            "save_fact" => save_fact(stores, args),
+            "edit_fact" => edit_fact(stores, args),
+            "delete_fact" => delete_fact(stores, args),
+            "save_skill" => save_skill(stores, args),
+            "retain" => retain(stores, args),
+            "recall" => recall(stores, args),
+            "search" => search(stores, args),
+            "list_entities" => list_entities(stores, args),
+            "list_skills" => list_skills(stores, args),
+            "create_relation" => create_relation(stores, args),
+            "read_graph" => read_graph(stores),
+            "detect_conflicts" => detect_conflicts(stores),
+            "merge_entities" => merge_entities(stores, args),
+            "consolidate" => consolidate(stores, args),
+            "stats" => stats(stores),
+            "diagnose" => diagnose(stores),
             _ => Err(format!("Unknown tool: {}", tool_name)),
         }
     }
@@ -106,20 +107,21 @@ pub mod tools {
             },
             ToolDefinition {
                 name: "save_fact".into(),
-                description: "Save a fact to the knowledge graph. Automatically deduplicates by normalized name — if an entity with the same name exists, new observations are appended instead of creating a duplicate.".into(),
+                description: "[v0.3] Save a fact to the knowledge graph. Automatically deduplicates by normalized name. Supports scope: 'project' (default, project-specific knowledge) or 'user' (cross-project user profile).".into(),
                 input_schema: serde_json::json!({
                     "type": "object",
                     "properties": {
                         "name": { "type": "string", "description": "Entity name (unique identifier)" },
                         "entityType": { "type": "string", "description": "Type: service | concept | convention | decision | preference | person | organization | tool | bug", "default": "concept" },
-                        "observations": { "type": "array", "items": { "type": "string" }, "description": "Atomic facts about this entity" }
+                        "observations": { "type": "array", "items": { "type": "string" }, "description": "Atomic facts about this entity" },
+                        "scope": { "type": "string", "description": "Storage scope: 'project' (default) or 'user' (cross-project profile)", "default": "project" }
                     },
                     "required": ["name", "observations"]
                 }),
             },
             ToolDefinition {
                 name: "edit_fact".into(),
-                description: "Edit an existing entity: rename it, change its type, or add/remove observations. Use forget_observations to remove specific ones.".into(),
+                description: "[v0.3] Edit an existing entity: rename it, change its type, or add/remove observations.".into(),
                 input_schema: serde_json::json!({
                     "type": "object",
                     "properties": {
@@ -127,25 +129,27 @@ pub mod tools {
                         "newName": { "type": "string", "description": "Optional new name (rename)" },
                         "entityType": { "type": "string", "description": "Optional new entity type" },
                         "addObservations": { "type": "array", "items": { "type": "string" }, "description": "Optional observations to add" },
-                        "forgetObservations": { "type": "array", "items": { "type": "string" }, "description": "Optional observations to remove" }
+                        "forgetObservations": { "type": "array", "items": { "type": "string" }, "description": "Optional observations to remove" },
+                        "scope": { "type": "string", "description": "Storage scope: 'project' (default) or 'user'", "default": "project" }
                     },
                     "required": ["name"]
                 }),
             },
             ToolDefinition {
                 name: "delete_fact".into(),
-                description: "Permanently delete an entity and all its observations from the knowledge graph.".into(),
+                description: "[v0.3] Permanently delete an entity and all its observations.".into(),
                 input_schema: serde_json::json!({
                     "type": "object",
                     "properties": {
-                        "name": { "type": "string", "description": "Entity name to delete" }
+                        "name": { "type": "string", "description": "Entity name to delete" },
+                        "scope": { "type": "string", "description": "Storage scope: 'project' (default) or 'user'", "default": "project" }
                     },
                     "required": ["name"]
                 }),
             },
             ToolDefinition {
                 name: "retain".into(),
-                description: "[Auto memory extraction] Batch-save multiple facts at once. Call this periodically during a session to persist knowledge. The agent should extract structured facts from conversation and call retain().".into(),
+                description: "[Auto memory extraction] Batch-save multiple facts at once. Supports scope: 'project' (default) or 'user' (cross-project profile). Call periodically during a session to persist knowledge.".into(),
                 input_schema: serde_json::json!({
                     "type": "object",
                     "properties": {
@@ -161,19 +165,21 @@ pub mod tools {
                                 "required": ["name", "observations"]
                             },
                             "description": "Array of facts to persist"
-                        }
+                        },
+                        "scope": { "type": "string", "description": "Storage scope: 'project' (default) or 'user'", "default": "project" }
                     },
                     "required": ["facts"]
                 }),
             },
             ToolDefinition {
                 name: "recall".into(),
-                description: "[Enhanced search] Search entities and skills with scoring/ranking. Returns relevant facts ordered by match strength.".into(),
+                description: "[Enhanced search] Search entities and skills with scoring/ranking. Scope: 'project' (default), 'user', or 'all' (both).".into(),
                 input_schema: serde_json::json!({
                     "type": "object",
                     "properties": {
                         "query": { "type": "string", "description": "Search query" },
-                        "limit": { "type": "number", "description": "Max results (default 10)", "default": 10 }
+                        "limit": { "type": "number", "description": "Max results (default 10)", "default": 10 },
+                        "scope": { "type": "string", "description": "Scope: 'project' (default), 'user', or 'all'", "default": "project" }
                     },
                     "required": ["query"]
                 }),
@@ -196,22 +202,24 @@ pub mod tools {
             },
             ToolDefinition {
                 name: "search".into(),
-                description: "Unified search across both entities and skills. Replaces separate search_nodes + list_skills calls.".into(),
+                description: "Unified search across entities and skills. Scope: 'project' (default), 'user', or 'all'.".into(),
                 input_schema: serde_json::json!({
                     "type": "object",
                     "properties": {
-                        "query": { "type": "string", "description": "Search query" }
+                        "query": { "type": "string", "description": "Search query" },
+                        "scope": { "type": "string", "description": "Scope: 'project' (default), 'user', or 'all'", "default": "project" }
                     },
                     "required": ["query"]
                 }),
             },
             ToolDefinition {
                 name: "list_entities".into(),
-                description: "List all entities, optionally filtered by type.".into(),
+                description: "List all entities, optionally filtered by type. Scope: 'project' (default), 'user', or 'all'.".into(),
                 input_schema: serde_json::json!({
                     "type": "object",
                     "properties": {
-                        "entityType": { "type": "string", "description": "Optional type filter" }
+                        "entityType": { "type": "string", "description": "Optional type filter" },
+                        "scope": { "type": "string", "description": "Scope: 'project' (default), 'user', or 'all'", "default": "project" }
                     }
                 }),
             },
@@ -280,8 +288,16 @@ pub mod tools {
                 }),
             },
             ToolDefinition {
+                name: "diagnose".into(),
+                description: "[v0.4] Run a health check on both user and project databases. Reports reachability, stats, and overall status.".into(),
+                input_schema: serde_json::json!({
+                    "type": "object",
+                    "properties": {}
+                }),
+            },
+            ToolDefinition {
                 name: "stats".into(),
-                description: "Get memory system statistics (entity count, skill count, conflicts, etc.)".into(),
+                description: "[v0.4] Get memory system statistics aggregated across both user and project scopes.".into(),
                 input_schema: serde_json::json!({
                     "type": "object",
                     "properties": {}
@@ -290,23 +306,35 @@ pub mod tools {
         ]
     }
 
-    fn load_memory_context(storage: &Mutex<Storage>) -> Result<Value, String> {
-        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
+    fn load_memory_context(stores: &Mutex<StorageSet>) -> Result<Value, String> {
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
 
-        // 1. Get latest session context
-        let last_session = store.get_latest_session_context().map_err(|e| format!("DB error: {}", e))?;
+        // 1. Get user profile entities (cross-project user preferences)
+        let user_entities = s.user.list_entities(None).map_err(|e| format!("DB error: {}", e))?;
 
-        // 2. Get all entities (project knowledge)
-        let entities = store.list_entities(None).map_err(|e| format!("DB error: {}", e))?;
+        // 2. Get latest session context (project scope)
+        let last_session = s.project.get_latest_session_context().map_err(|e| format!("DB error: {}", e))?;
 
-        // 3. Get all skills
-        let skills = store.list_skills(None).map_err(|e| format!("DB error: {}", e))?;
+        // 3. Get project entities
+        let project_entities = s.project.list_entities(None).map_err(|e| format!("DB error: {}", e))?;
 
-        // 4. Check for unresolved conflicts
-        let conflicts = store.detect_conflicts().map_err(|e| format!("DB error: {}", e))?;
+        // 4. Get all skills
+        let skills = s.project.list_skills(None).map_err(|e| format!("DB error: {}", e))?;
+
+        // 5. Check for unresolved conflicts
+        let conflicts = s.project.detect_conflicts().map_err(|e| format!("DB error: {}", e))?;
 
         // Build the context summary
-        let entity_summary: Vec<Value> = entities.iter().map(|e| {
+        let user_profile: Vec<Value> = user_entities.iter().map(|e| {
+            serde_json::json!({
+                "name": e.name,
+                "type": e.entity_type,
+                "observations": e.observations,
+                "last_updated": e.updated_at
+            })
+        }).collect();
+
+        let entity_summary: Vec<Value> = project_entities.iter().map(|e| {
             serde_json::json!({
                 "name": e.name,
                 "type": e.entity_type,
@@ -334,6 +362,7 @@ pub mod tools {
 
         Ok(serde_json::json!({
             "context": {
+                "user_profile": user_profile,
                 "last_session": last_session.map(|s| serde_json::json!({
                     "session_id": s.session_id,
                     "summary": s.summary,
@@ -345,16 +374,17 @@ pub mod tools {
                 "skills": skill_summary,
                 "unresolved_conflicts": conflict_summary,
                 "stats": {
-                    "entities_count": entities.len(),
+                    "user_entities_count": user_entities.len(),
+                    "entities_count": project_entities.len(),
                     "skills_count": skills.len(),
                     "unresolved_conflicts_count": conflicts.len()
                 }
             },
-            "message": "Memory context loaded. Review the entities and skills above before starting work. Run detect_conflicts() if you need detailed conflict info."
+            "message": "Memory context loaded. User profile and project memory merged. Review before starting work."
         }))
     }
 
-    fn save_fact(storage: &Mutex<Storage>, args: &Value) -> Result<Value, String> {
+    fn save_fact(stores: &Mutex<StorageSet>, args: &Value) -> Result<Value, String> {
         let name = args["name"].as_str().ok_or("Missing required field: name")?;
         let entity_type = args["entityType"].as_str().unwrap_or("concept");
         let observations: Vec<String> = args["observations"]
@@ -368,7 +398,9 @@ pub mod tools {
             return Err("observations must contain at least one item".to_string());
         }
 
-        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let scope = args.get("scope").and_then(|v| v.as_str()).unwrap_or("project");
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let store = if scope == "user" { &s.user } else { &s.project };
         let (id, created) = store
             .create_entity(name, entity_type, observations)
             .map_err(|e| format!("DB error: {}", e))?;
@@ -376,11 +408,12 @@ pub mod tools {
         Ok(serde_json::json!({
             "id": id,
             "name": name,
+            "scope": scope,
             "action": if created { "created" } else { "updated (dedup matched existing)" }
         }))
     }
 
-    fn edit_fact(storage: &Mutex<Storage>, args: &Value) -> Result<Value, String> {
+    fn edit_fact(stores: &Mutex<StorageSet>, args: &Value) -> Result<Value, String> {
         let name = args["name"].as_str().ok_or("Missing required field: name")?;
         let new_name = args["newName"].as_str();
         let new_type = args["entityType"].as_str();
@@ -393,7 +426,9 @@ pub mod tools {
             .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
             .unwrap_or_default();
 
-        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let scope = args.get("scope").and_then(|v| v.as_str()).unwrap_or("project");
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let store = if scope == "user" { &s.user } else { &s.project };
 
         if new_name.is_some() || new_type.is_some() {
             store.update_entity(name, new_name, new_type)
@@ -422,23 +457,29 @@ pub mod tools {
         Ok(serde_json::json!({
             "status": "updated",
             "name": target_name,
+            "scope": scope,
             "entity": updated
         }))
     }
 
-    fn delete_fact(storage: &Mutex<Storage>, args: &Value) -> Result<Value, String> {
+    fn delete_fact(stores: &Mutex<StorageSet>, args: &Value) -> Result<Value, String> {
         let name = args["name"].as_str().ok_or("Missing required field: name")?;
-        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let scope = args.get("scope").and_then(|v| v.as_str()).unwrap_or("project");
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let store = if scope == "user" { &s.user } else { &s.project };
         let deleted = store.delete_entity(name).map_err(|e| format!("DB error: {}", e))?;
         Ok(serde_json::json!({
             "status": if deleted { "deleted" } else { "not_found" },
-            "name": name
+            "name": name,
+            "scope": scope
         }))
     }
 
-    fn retain(storage: &Mutex<Storage>, args: &Value) -> Result<Value, String> {
+    fn retain(stores: &Mutex<StorageSet>, args: &Value) -> Result<Value, String> {
         let facts = args["facts"].as_array().ok_or("Missing required field: facts")?;
-        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let scope = args.get("scope").and_then(|v| v.as_str()).unwrap_or("project");
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let store = if scope == "user" { &s.user } else { &s.project };
 
         let mut results = Vec::new();
         for fact in facts {
@@ -474,18 +515,31 @@ pub mod tools {
 
         Ok(serde_json::json!({
             "results": results,
+            "scope": scope,
             "count": results.len(),
-            "message": format!("Retained {} fact(s). Run consolidate() at session end.", results.len())
+            "message": format!("Retained {} fact(s) in {} scope. Run consolidate() at session end.", results.len(), scope)
         }))
     }
 
-    fn recall(storage: &Mutex<Storage>, args: &Value) -> Result<Value, String> {
+    fn recall(stores: &Mutex<StorageSet>, args: &Value) -> Result<Value, String> {
         let query = args["query"].as_str().ok_or("Missing required field: query")?;
         let limit = args["limit"].as_u64().unwrap_or(10) as usize;
-        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let scope = args.get("scope").and_then(|v| v.as_str()).unwrap_or("project");
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
 
-        let entities = store.search_entities(query).map_err(|e| format!("DB error: {}", e))?;
-        let skills = store.list_skills(Some(query)).map_err(|e| format!("DB error: {}", e))?;
+        // Search entities from relevant scope(s)
+        let entities = match scope {
+            "all" => {
+                let mut e = s.user.search_entities(query).map_err(|e| format!("DB error: {}", e))?;
+                e.extend(s.project.search_entities(query).map_err(|e| format!("DB error: {}", e))?);
+                e
+            }
+            "user" => s.user.search_entities(query).map_err(|e| format!("DB error: {}", e))?,
+            _ => s.project.search_entities(query).map_err(|e| format!("DB error: {}", e))?,
+        };
+
+        // Skills are always project-scoped
+        let skills = s.project.list_skills(Some(query)).map_err(|e| format!("DB error: {}", e))?;
 
         let query_lower = query.to_lowercase();
         let mut scored_entities: Vec<serde_json::Value> = entities.into_iter().map(|e| {
@@ -537,11 +591,12 @@ pub mod tools {
         Ok(serde_json::json!({
             "results": all_results,
             "count": all_results.len(),
-            "query": query
+            "query": query,
+            "scope": scope
         }))
     }
 
-    fn save_skill(storage: &Mutex<Storage>, args: &Value) -> Result<Value, String> {
+    fn save_skill(stores: &Mutex<StorageSet>, args: &Value) -> Result<Value, String> {
         let name = args["name"].as_str().ok_or("Missing required field: name")?;
         let description = args["description"].as_str().unwrap_or("");
         let steps: Vec<String> = args["steps"]
@@ -558,8 +613,8 @@ pub mod tools {
             .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
             .unwrap_or_default();
 
-        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
-        let (id, created) = store
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let (id, created) = s.project
             .create_skill(name, description, steps, gotchas, confidence, tags)
             .map_err(|e| format!("DB error: {}", e))?;
 
@@ -570,54 +625,75 @@ pub mod tools {
         }))
     }
 
-    fn search(storage: &Mutex<Storage>, args: &Value) -> Result<Value, String> {
+    fn search(stores: &Mutex<StorageSet>, args: &Value) -> Result<Value, String> {
         let query = args["query"].as_str().ok_or("Missing required field: query")?;
-        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let scope = args.get("scope").and_then(|v| v.as_str()).unwrap_or("project");
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
 
-        let entities = store.search_entities(query).map_err(|e| format!("DB error: {}", e))?;
-        let skills = store.list_skills(Some(query)).map_err(|e| format!("DB error: {}", e))?;
+        let entities = match scope {
+            "all" => {
+                let mut e = s.user.search_entities(query).map_err(|e| format!("DB error: {}", e))?;
+                e.extend(s.project.search_entities(query).map_err(|e| format!("DB error: {}", e))?);
+                e
+            }
+            "user" => s.user.search_entities(query).map_err(|e| format!("DB error: {}", e))?,
+            _ => s.project.search_entities(query).map_err(|e| format!("DB error: {}", e))?,
+        };
+        let skills = s.project.list_skills(Some(query)).map_err(|e| format!("DB error: {}", e))?;
 
         Ok(serde_json::json!({
             "entities": entities,
             "skills": skills,
+            "scope": scope,
             "results_count": entities.len() + skills.len()
         }))
     }
 
-    fn list_entities(storage: &Mutex<Storage>, args: &Value) -> Result<Value, String> {
+    fn list_entities(stores: &Mutex<StorageSet>, args: &Value) -> Result<Value, String> {
         let entity_type = args["entityType"].as_str();
-        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
-        let entities = store.list_entities(entity_type).map_err(|e| format!("DB error: {}", e))?;
-        Ok(serde_json::json!({ "entities": entities, "count": entities.len() }))
+        let scope = args.get("scope").and_then(|v| v.as_str()).unwrap_or("project");
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
+
+        let entities = match scope {
+            "all" => {
+                let mut e = s.user.list_entities(entity_type).map_err(|e| format!("DB error: {}", e))?;
+                e.extend(s.project.list_entities(entity_type).map_err(|e| format!("DB error: {}", e))?);
+                e
+            }
+            "user" => s.user.list_entities(entity_type).map_err(|e| format!("DB error: {}", e))?,
+            _ => s.project.list_entities(entity_type).map_err(|e| format!("DB error: {}", e))?,
+        };
+
+        Ok(serde_json::json!({ "entities": entities, "scope": scope, "count": entities.len() }))
     }
 
-    fn list_skills(storage: &Mutex<Storage>, args: &Value) -> Result<Value, String> {
+    fn list_skills(stores: &Mutex<StorageSet>, args: &Value) -> Result<Value, String> {
         let keyword = args["keyword"].as_str();
-        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
-        let skills = store.list_skills(keyword).map_err(|e| format!("DB error: {}", e))?;
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let skills = s.project.list_skills(keyword).map_err(|e| format!("DB error: {}", e))?;
         Ok(serde_json::json!({ "skills": skills, "count": skills.len() }))
     }
 
-    fn create_relation(storage: &Mutex<Storage>, args: &Value) -> Result<Value, String> {
+    fn create_relation(stores: &Mutex<StorageSet>, args: &Value) -> Result<Value, String> {
         let from = args["from"].as_str().ok_or("Missing required field: from")?;
         let to = args["to"].as_str().ok_or("Missing required field: to")?;
         let relation_type = args["relationType"].as_str().unwrap_or("related_to");
-        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
-        store
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
+        s.project
             .create_relation(from, to, relation_type)
             .map_err(|e| format!("DB error: {}", e))?;
         Ok(serde_json::json!({ "status": "created", "from": from, "to": to, "type": relation_type }))
     }
 
-    fn read_graph(storage: &Mutex<Storage>) -> Result<Value, String> {
-        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
-        let relations = store.read_graph().map_err(|e| format!("DB error: {}", e))?;
+    fn read_graph(stores: &Mutex<StorageSet>) -> Result<Value, String> {
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let relations = s.project.read_graph().map_err(|e| format!("DB error: {}", e))?;
         Ok(serde_json::json!({ "relations": relations, "count": relations.len() }))
     }
 
-    fn detect_conflicts(storage: &Mutex<Storage>) -> Result<Value, String> {
-        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
-        let conflicts = store.detect_conflicts().map_err(|e| format!("DB error: {}", e))?;
+    fn detect_conflicts(stores: &Mutex<StorageSet>) -> Result<Value, String> {
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let conflicts = s.project.detect_conflicts().map_err(|e| format!("DB error: {}", e))?;
         Ok(serde_json::json!({
             "conflicts": conflicts,
             "count": conflicts.len(),
@@ -629,15 +705,15 @@ pub mod tools {
         }))
     }
 
-    fn merge_entities(storage: &Mutex<Storage>, args: &Value) -> Result<Value, String> {
+    fn merge_entities(stores: &Mutex<StorageSet>, args: &Value) -> Result<Value, String> {
         let from = args["from"].as_str().ok_or("Missing required field: from")?;
         let into = args["into"].as_str().ok_or("Missing required field: into")?;
-        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
-        let result = store.merge_entities(from, into).map_err(|e| format!("DB error: {}", e))?;
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let result = s.project.merge_entities(from, into).map_err(|e| format!("DB error: {}", e))?;
         Ok(serde_json::json!({ "result": result }))
     }
 
-    fn consolidate(storage: &Mutex<Storage>, args: &Value) -> Result<Value, String> {
+    fn consolidate(stores: &Mutex<StorageSet>, args: &Value) -> Result<Value, String> {
         let session_id = args["sessionId"].as_str().unwrap_or("unknown");
         let entities_reviewed: Vec<String> = args["entitiesReviewed"]
             .as_array()
@@ -649,15 +725,13 @@ pub mod tools {
             .unwrap_or_default();
         let summary = args["summary"].as_str().unwrap_or("");
 
-        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
 
-        // Save session context
-        store
+        s.project
             .save_session_context(session_id, entities_reviewed, skills_reviewed, summary)
             .map_err(|e| format!("DB error: {}", e))?;
 
-        // Check for conflicts (any new observations that contradict)
-        let conflicts = store.detect_conflicts().map_err(|e| format!("DB error: {}", e))?;
+        let conflicts = s.project.detect_conflicts().map_err(|e| format!("DB error: {}", e))?;
 
         let conflict_warning = if conflicts.is_empty() {
             "✓ No contradictions detected.".to_string()
@@ -674,9 +748,15 @@ pub mod tools {
         }))
     }
 
-    fn stats(storage: &Mutex<Storage>) -> Result<Value, String> {
-        let store = storage.lock().map_err(|e| format!("Lock error: {}", e))?;
-        let stats = store.get_stats().map_err(|e| format!("DB error: {}", e))?;
+    fn stats(stores: &Mutex<StorageSet>) -> Result<Value, String> {
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let stats = s.get_aggregate_stats().map_err(|e| format!("DB error: {}", e))?;
         Ok(stats)
+    }
+
+    fn diagnose(stores: &Mutex<StorageSet>) -> Result<Value, String> {
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let result = s.diagnose().map_err(|e| format!("DB error: {}", e))?;
+        Ok(result)
     }
 }

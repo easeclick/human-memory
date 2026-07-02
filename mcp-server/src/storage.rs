@@ -670,4 +670,57 @@ impl Storage {
             "sessions": session_count
         }))
     }
+
+    pub fn is_healthy(&self) -> bool {
+        self.conn.query_row("SELECT 1", [], |r| r.get::<_, i64>(0)).is_ok()
+    }
+}
+
+/// Dual-storage container: user profile (cross-project) + project-specific.
+pub struct StorageSet {
+    pub user: Storage,
+    pub project: Storage,
+}
+
+impl StorageSet {
+    pub fn open(user_path: &Path, project_path: &Path) -> SqlResult<Self> {
+        let user = Storage::open(user_path)?;
+        let project = Storage::open(project_path)?;
+        Ok(StorageSet { user, project })
+    }
+
+    pub fn get_aggregate_stats(&self) -> SqlResult<serde_json::Value> {
+        let user_stats = self.user.get_stats()?;
+        let project_stats = self.project.get_stats()?;
+
+        let add = |key: &str| -> i64 {
+            user_stats.get(key).and_then(|v| v.as_i64()).unwrap_or(0)
+                + project_stats.get(key).and_then(|v| v.as_i64()).unwrap_or(0)
+        };
+
+        Ok(serde_json::json!({
+            "user": user_stats,
+            "project": project_stats,
+            "total": {
+                "entities": add("entities"),
+                "observations": add("observations"),
+                "skills": project_stats.get("skills"),
+                "relations": project_stats.get("relations"),
+                "unresolved_conflicts": project_stats.get("unresolved_conflicts"),
+                "sessions": project_stats.get("sessions"),
+            }
+        }))
+    }
+
+    pub fn diagnose(&self) -> SqlResult<serde_json::Value> {
+        let user_ok = self.user.is_healthy();
+        let project_ok = self.project.is_healthy();
+        let stats = self.get_aggregate_stats()?;
+        Ok(serde_json::json!({
+            "status": if user_ok && project_ok { "healthy" } else { "degraded" },
+            "user_db": { "reachable": user_ok },
+            "project_db": { "reachable": project_ok },
+            "stats": stats
+        }))
+    }
 }

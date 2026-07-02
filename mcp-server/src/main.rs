@@ -19,18 +19,23 @@ fn main() {
         None
     };
 
-    let db_path = if let Some(ref proj) = project {
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+
+    // User profile DB (cross-project, always at fixed path)
+    let user_db_path = format!("{}/.config/opencode/memory-user.db", home);
+
+    // Project-specific DB
+    let project_db_path = if let Some(ref proj) = project {
         format!("{}/.config/opencode/memory-{}.db", home, proj)
     } else {
         std::env::var("MEMORY_DB_PATH")
-            .unwrap_or_else(|_| {
-                let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-                format!("{}/.config/opencode/memory.db", home)
-            })
+            .unwrap_or_else(|_| format!("{}/.config/opencode/memory.db", home))
     };
 
-    let storage = match storage::Storage::open(Path::new(&db_path)) {
+    let stores = match storage::StorageSet::open(
+        Path::new(&user_db_path),
+        Path::new(&project_db_path),
+    ) {
         Ok(s) => Mutex::new(s),
         Err(e) => {
             eprintln!("Failed to open storage: {}", e);
@@ -38,7 +43,7 @@ fn main() {
         }
     };
 
-    let storage_ref = &storage;
+    let stores_ref = &stores;
 
     // Read JSON-RPC 2.0 messages from stdin
     let stdin = io::stdin();
@@ -64,13 +69,13 @@ fn main() {
             }
         };
 
-        let response = handle_request(storage_ref, &request, &mut initialized);
+        let response = handle_request(stores_ref, &request, &mut initialized);
         write_response(&response);
     }
 }
 
 fn handle_request(
-    storage: &Mutex<storage::Storage>,
+    stores: &Mutex<storage::StorageSet>,
     request: &MCPRequest,
     initialized: &mut bool,
 ) -> MCPResponse {
@@ -84,7 +89,7 @@ fn handle_request(
                 },
                 "serverInfo": {
                     "name": "memory-unified",
-                    "version": "0.3.0"
+                    "version": "0.4.0"
                 }
             }))
         }
@@ -113,7 +118,7 @@ fn handle_request(
             let default_args = serde_json::json!({});
             let args = params.get("arguments").unwrap_or(&default_args);
 
-            match tools::handle_call(storage, tool_name, args) {
+            match tools::handle_call(stores, tool_name, args) {
                 Ok(result) => MCPResponse::success(request.id.clone(), serde_json::json!({
                     "content": [{
                         "type": "text",
