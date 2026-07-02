@@ -193,12 +193,12 @@ impl Storage {
         Ok(None)
     }
 
-    /// Search entities by name/type (full text via LIKE)
+    /// Search entities by name, type, and observation content
     pub fn search_entities(&self, query: &str) -> SqlResult<Vec<Entity>> {
         
         let pattern = format!("%{}%", query);
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, entity_type, created_at, updated_at FROM entities WHERE name LIKE ?1 OR entity_type LIKE ?1 ORDER BY updated_at DESC LIMIT 50",
+            "SELECT DISTINCT e.id, e.name, e.entity_type, e.created_at, e.updated_at FROM entities e LEFT JOIN observations o ON o.entity_id = e.id WHERE e.name LIKE ?1 OR e.entity_type LIKE ?1 OR o.content LIKE ?1 ORDER BY e.updated_at DESC LIMIT 50",
         )?;
         let entities = stmt.query_map(params![pattern], |row| {
             Ok(Entity {
@@ -279,6 +279,58 @@ impl Storage {
     pub fn delete_entity(&self, name: &str) -> SqlResult<bool> {
         
         let deleted = self.conn.execute("DELETE FROM entities WHERE name = ?1", params![name])?;
+        Ok(deleted > 0)
+    }
+
+    /// Update entity name and/or type
+    pub fn update_entity(&self, current_name: &str, new_name: Option<&str>, new_type: Option<&str>) -> SqlResult<bool> {
+        let entity = match self.find_entity(current_name)? {
+            Some(e) => e,
+            None => return Ok(false),
+        };
+        let final_name = new_name.unwrap_or(current_name);
+        if let Some(name) = new_name {
+            self.conn.execute(
+                "UPDATE entities SET name = ?1, updated_at = datetime('now') WHERE id = ?2",
+                params![name, entity.id],
+            )?;
+        }
+        if let Some(etype) = new_type {
+            self.conn.execute(
+                "UPDATE entities SET entity_type = ?1, updated_at = datetime('now') WHERE id = ?2",
+                params![etype, entity.id],
+            )?;
+        }
+        // If renamed, update relation references
+        if new_name.is_some() && final_name != current_name {
+            self.conn.execute(
+                "UPDATE relations SET from_entity = ?1 WHERE from_entity = ?2",
+                params![final_name, current_name],
+            )?;
+            self.conn.execute(
+                "UPDATE relations SET to_entity = ?1 WHERE to_entity = ?2",
+                params![final_name, current_name],
+            )?;
+        }
+        Ok(true)
+    }
+
+    /// Delete a specific observation by content
+    pub fn delete_observation(&self, entity_name: &str, observation_content: &str) -> SqlResult<bool> {
+        let entity = match self.find_entity(entity_name)? {
+            Some(e) => e,
+            None => return Ok(false),
+        };
+        let deleted = self.conn.execute(
+            "DELETE FROM observations WHERE entity_id = ?1 AND content = ?2",
+            params![entity.id, observation_content],
+        )?;
+        if deleted > 0 {
+            self.conn.execute(
+                "UPDATE entities SET updated_at = datetime('now') WHERE id = ?1",
+                params![entity.id],
+            )?;
+        }
         Ok(deleted > 0)
     }
 
