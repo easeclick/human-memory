@@ -48,5 +48,8 @@
     "setup:quick": "bash setup.sh --quick",
     "health-check": "bash scripts/health-check.sh",
     "uninstall": "bash setup.sh --uninstall"
+  },
+  "dependencies": {
+    "open-mem": "^0.14.2"
   }
 }
