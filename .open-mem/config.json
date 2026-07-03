@@ -1,0 +1,10 @@
+{
+  "compressionEnabled": true,
+  "maxContextTokens": 4000,
+  "retentionDays": 90,
+  "sensitivePatterns": [
+    "api[_-]?key", "sk-[a-zA-Z0-9]+",
+    "token.*=", "password.*=",
+    "bearer\\s+[a-zA-Z0-9_\\-\\.]+"
+  ]
+}
