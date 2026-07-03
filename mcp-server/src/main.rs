@@ -8,7 +8,7 @@ mod storage;
 
 use protocol::{tools, MCPRequest, MCPResponse};
 use std::io::{self, BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 fn main() {
@@ -18,6 +18,18 @@ fn main() {
     } else {
         None
     };
+
+    // Set project directory for evolve tool
+    let project_dir = if let Some(pos) = args.iter().position(|a| a == "--project-dir") {
+        args.get(pos + 1).cloned().map(PathBuf::from)
+    } else if project.is_some() {
+        Some(PathBuf::from("."))
+    } else {
+        std::env::current_dir().ok()
+    };
+    if let Some(dir) = project_dir {
+        protocol::set_project_dir(dir);
+    }
 
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
 
@@ -89,7 +101,7 @@ fn handle_request(
                 },
                 "serverInfo": {
                     "name": "memory-unified",
-                    "version": "0.4.0"
+                    "version": "0.5.0"
                 }
             }))
         }

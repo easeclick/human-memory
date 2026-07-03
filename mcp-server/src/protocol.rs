@@ -1,6 +1,15 @@
 /// MCP JSON-RPC 2.0 protocol types and message handler.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+/// Global project directory path, set once at startup.
+static PROJECT_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn set_project_dir(dir: PathBuf) {
+    let _ = PROJECT_DIR.set(dir);
+}
 
 #[derive(Debug, Deserialize)]
 pub struct MCPRequest {
@@ -88,6 +97,8 @@ pub mod tools {
             "detect_conflicts" => detect_conflicts(stores),
             "merge_entities" => merge_entities(stores, args),
             "consolidate" => consolidate(stores, args),
+            "evolve" => evolve(stores, args),
+            "evolution_history" => evolution_history(stores),
             "stats" => stats(stores),
             "diagnose" => diagnose(stores),
             _ => Err(format!("Unknown tool: {}", tool_name)),
@@ -298,6 +309,39 @@ pub mod tools {
             ToolDefinition {
                 name: "stats".into(),
                 description: "[v0.4] Get memory system statistics aggregated across both user and project scopes.".into(),
+                input_schema: serde_json::json!({
+                    "type": "object",
+                    "properties": {}
+                }),
+            },
+            ToolDefinition {
+                name: "evolve".into(),
+                description: "[v0.5] Propose or apply self-evolution changes to SKILL.md. In 'suggest' mode, logs the suggestion. In 'apply' mode, writes changes to SKILL.md so the agent's behavior updates next session. Use this at session end to evolve based on usage patterns.".into(),
+                input_schema: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "changes": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "action": { "type": "string", "description": "'update_section': replace a ## section body | 'add_rule': append a rule | 'replace_frontmatter_desc': update the skill description" },
+                                    "section": { "type": "string", "description": "Section heading (e.g. 'Auto Behaviors', 'Important Rules') — required for update_section" },
+                                    "content": { "type": "string", "description": "New content for the section (update_section) or description string (replace_frontmatter_desc)" }
+                                },
+                                "required": ["action", "content"]
+                            },
+                            "description": "List of evolution changes to apply or suggest"
+                        },
+                        "reason": { "type": "string", "description": "Why this evolution is needed — used for audit trail" },
+                        "mode": { "type": "string", "description": "'suggest' (default, just log) or 'apply' (write to SKILL.md)", "default": "suggest" }
+                    },
+                    "required": ["changes"]
+                }),
+            },
+            ToolDefinition {
+                name: "evolution_history".into(),
+                description: "[v0.5] View the evolution history — past suggestions and applied changes to SKILL.md.".into(),
                 input_schema: serde_json::json!({
                     "type": "object",
                     "properties": {}
@@ -758,5 +802,183 @@ pub mod tools {
         let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
         let result = s.diagnose().map_err(|e| format!("DB error: {}", e))?;
         Ok(result)
+    }
+
+    // ── Evolution (v0.5) ──
+
+    fn evolve(stores: &Mutex<StorageSet>, args: &Value) -> Result<Value, String> {
+        let changes = args["changes"].as_array().ok_or("Missing required field: changes")?;
+        let mode = args.get("mode").and_then(|v| v.as_str()).unwrap_or("suggest");
+        let reason = args.get("reason").and_then(|v| v.as_str()).unwrap_or("");
+
+        if changes.is_empty() {
+            return Err("changes must contain at least one item".to_string());
+        }
+
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let mut applied_results = Vec::new();
+        let mut skill_updated = false;
+
+        if mode == "apply" {
+            let project_dir = PROJECT_DIR.get().ok_or("Project directory not set. Start memory-unified with --project-dir <path>")?;
+            let skill_path = project_dir.join("SKILL.md");
+
+            let content = std::fs::read_to_string(&skill_path)
+                .map_err(|e| format!("Failed to read SKILL.md: {}", e))?;
+            let mut new_content = content;
+
+            for change in changes {
+                let action = change["action"].as_str().unwrap_or("");
+                let section = change["section"].as_str().unwrap_or("");
+                let change_content = change["content"].as_str().unwrap_or("");
+
+                match action {
+                    "update_section" => {
+                        if section.is_empty() {
+                            applied_results.push(serde_json::json!({"action": "update_section", "status": "skipped", "reason": "section required"}));
+                            continue;
+                        }
+                        new_content = update_markdown_section(&new_content, section, change_content);
+                        skill_updated = true;
+                        applied_results.push(serde_json::json!({"action": "update_section", "section": section, "status": "applied"}));
+                    }
+                    "add_rule" => {
+                        let rule_line = format!("- **{}**\n", change_content.trim_end_matches('.'));
+                        let section_content = extract_section(&new_content, "Important Rules");
+                        if section_content.contains(change_content.trim()) {
+                            applied_results.push(serde_json::json!({"action": "add_rule", "status": "skipped", "reason": "rule already exists"}));
+                        } else {
+                            new_content = update_markdown_section(&new_content, "Important Rules", &format!("{}\n{}", section_content.trim(), rule_line));
+                            skill_updated = true;
+                            applied_results.push(serde_json::json!({"action": "add_rule", "content": change_content, "status": "applied"}));
+                        }
+                    }
+                    "replace_frontmatter_desc" => {
+                        if let Some(desc_start) = new_content.find("description: \"") {
+                            let after_desc = &new_content[desc_start + 14..];
+                            if let Some(desc_end) = after_desc.find('"') {
+                                let before = &new_content[..desc_start + 14];
+                                let after = &new_content[desc_start + 14 + desc_end..];
+                                new_content = format!("{}{}{}", before, change_content, after);
+                                skill_updated = true;
+                                applied_results.push(serde_json::json!({"action": "replace_frontmatter_desc", "status": "applied"}));
+                            }
+                        }
+                    }
+                    _ => {
+                        applied_results.push(serde_json::json!({"action": action, "status": "skipped", "reason": "unknown action"}));
+                    }
+                }
+            }
+
+            if skill_updated {
+                std::fs::write(&skill_path, &new_content)
+                    .map_err(|e| format!("Failed to write SKILL.md: {}", e))?;
+            }
+        }
+
+        // Log each change to evolution history
+        let mut evo_ids = Vec::new();
+        for change in changes {
+            let change_json = serde_json::to_string(change).unwrap_or_default();
+            let evo_reason = if reason.is_empty() {
+                change["reason"].as_str().unwrap_or("no reason given")
+            } else {
+                reason
+            };
+            let id = s.project.log_evolution(&change_json, evo_reason, mode, mode == "apply")
+                .map_err(|e| format!("DB error: {}", e))?;
+            evo_ids.push(id);
+        }
+
+        Ok(serde_json::json!({
+            "evolution_ids": evo_ids,
+            "mode": mode,
+            "applied": skill_updated,
+            "changes": applied_results,
+            "message": if mode == "apply" {
+                if skill_updated { format!("Applied {} change(s) to SKILL.md. Changes take effect next session.", applied_results.len()) }
+                else { "No changes were applied to SKILL.md.".to_string() }
+            } else {
+                format!("Logged {} suggestion(s). Call with mode='apply' to write to SKILL.md.", evo_ids.len())
+            }
+        }))
+    }
+
+    fn evolution_history(stores: &Mutex<StorageSet>) -> Result<Value, String> {
+        let s = stores.lock().map_err(|e| format!("Lock error: {}", e))?;
+        let history = s.project.get_evolution_history().map_err(|e| format!("DB error: {}", e))?;
+        Ok(serde_json::json!({
+            "history": history,
+            "count": history.len()
+        }))
+    }
+
+    /// Update a ##-level markdown section by heading name.
+    /// Finds the heading and replaces its body while preserving the heading line.
+    fn update_markdown_section(content: &str, heading: &str, new_body: &str) -> String {
+        let heading_marker = format!("\n## {}", heading);
+        // Also try without leading \n (for first section)
+        let alt_heading_marker = format!("## {}", heading);
+
+        let start = if content.contains(&heading_marker) {
+            content.find(&heading_marker)
+        } else if content.starts_with(&alt_heading_marker) {
+            Some(0usize)
+        } else {
+            None
+        };
+
+        match start {
+            Some(pos) => {
+                // Find end of heading line
+                let after_heading = content[pos..].find('\n').map(|p| pos + p).unwrap_or(content.len());
+                let rest_start = after_heading;
+                let rest = &content[rest_start..];
+
+                // Find next ## heading
+                let next_section = rest.find("\n## ").map(|p| rest_start + p);
+
+                let formatted = format!("\n\n{}\n\n", new_body.trim());
+
+                match next_section {
+                    Some(end) => {
+                        let mut result = String::with_capacity(content.len() + formatted.len());
+                        result.push_str(&content[..=after_heading]); // keep heading line
+                        result.push_str(&formatted);
+                        result.push_str(&content[end..]);
+                        result
+                    }
+                    None => {
+                        // Last section — replace to end
+                        let mut result = String::with_capacity(content.len() + formatted.len());
+                        result.push_str(&content[..=after_heading]);
+                        result.push_str(&formatted);
+                        result
+                    }
+                }
+            }
+            None => {
+                // Heading not found — append at end
+                format!("{}\n\n## {}\n\n{}\n", content.trim(), heading, new_body.trim())
+            }
+        }
+    }
+
+    /// Extract the body of a ##-level section (for inspection).
+    fn extract_section<'a>(content: &'a str, heading: &'a str) -> &'a str {
+        let heading_marker = format!("\n## {}", heading);
+        let start = content.find(&heading_marker)
+            .or_else(|| if content.starts_with(&format!("## {}", heading)) { Some(0) } else { None });
+
+        match start {
+            Some(pos) => {
+                let after_heading = content[pos..].find('\n').map(|p| pos + p).unwrap_or(content.len());
+                let rest = &content[after_heading..];
+                let next = rest.find("\n## ").unwrap_or(rest.len());
+                rest[..next].trim()
+            }
+            None => "",
+        }
     }
 }

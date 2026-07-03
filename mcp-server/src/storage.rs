@@ -44,6 +44,16 @@ pub struct Conflict {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Evolution {
+    pub id: i64,
+    pub suggestion: String,
+    pub reason: String,
+    pub mode: String,
+    pub applied: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionContext {
     pub session_id: String,
     pub entities_reviewed: Vec<String>,
@@ -125,6 +135,15 @@ impl Storage {
             CREATE INDEX IF NOT EXISTS idx_observations_entity ON observations(entity_id);
             CREATE INDEX IF NOT EXISTS idx_relations_from ON relations(from_entity);
             CREATE INDEX IF NOT EXISTS idx_relations_to ON relations(to_entity);
+            CREATE TABLE IF NOT EXISTS evolutions (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                suggestion  TEXT NOT NULL,
+                reason      TEXT NOT NULL DEFAULT '',
+                mode        TEXT NOT NULL DEFAULT 'suggest',
+                applied     INTEGER NOT NULL DEFAULT 0,
+                created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
             CREATE INDEX IF NOT EXISTS idx_conflicts_entity ON conflicts(entity_name);
             ",
         )?;
@@ -673,6 +692,36 @@ impl Storage {
 
     pub fn is_healthy(&self) -> bool {
         self.conn.query_row("SELECT 1", [], |r| r.get::<_, i64>(0)).is_ok()
+    }
+
+    // ── Evolution Tracking ──
+
+    pub fn log_evolution(&self, suggestion: &str, reason: &str, mode: &str, applied: bool) -> SqlResult<i64> {
+        self.conn.execute(
+            "INSERT INTO evolutions (suggestion, reason, mode, applied) VALUES (?1, ?2, ?3, ?4)",
+            params![suggestion, reason, mode, applied as i64],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn get_evolution_history(&self) -> SqlResult<Vec<Evolution>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, suggestion, reason, mode, applied, created_at FROM evolutions ORDER BY id DESC LIMIT 50",
+        )?;
+        let evolutions = stmt
+            .query_map([], |row| {
+                Ok(Evolution {
+                    id: row.get(0)?,
+                    suggestion: row.get(1)?,
+                    reason: row.get(2)?,
+                    mode: row.get(3)?,
+                    applied: row.get(4)?,
+                    created_at: row.get(5)?,
+                })
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+        Ok(evolutions)
     }
 }
 
