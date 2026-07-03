@@ -1,8 +1,8 @@
-# Human Memory v0.4 — 你的 AI 从此拥有长期记忆
+# Human Memory v0.5 — 你的 AI 从此拥有长期记忆，还会自我进化
 
-**装一次，永远记得。无需唤醒，自然使用。**
+**装一次，永远记得。无需唤醒，自然使用。越用越聪明。**
 
-每次打开新会话，AI 都像失忆了一样从头开始。human-memory 给它装上长期记忆——知识、偏好、技能、上下文，跨会话自动延续。
+每次打开新会话，AI 都像失忆了一样从头开始。human-memory 给它装上长期记忆——知识、偏好、技能、上下文，跨会话自动延续。**v0.5 还让它能自我进化：根据实际使用情况，自动优化自己的行为规则。**
 
 ---
 
@@ -25,6 +25,26 @@
 
 ---
 
+## v0.5 新能力：自我进化
+
+以前的记忆系统只是存储。现在它能**自我进化**：
+
+```
+? 你用了一段时间，发现某个规则从来没触发过
+  → AI 自动评估：这规则是不是多余的？
+  → 向用户 suggest：建议删除或者修改
+  → 用户确认后 apply → SKILL.md 自动更新
+  → 下次会话生效
+```
+
+**进化工作流：**
+- 每 5 轮对话自我评估一次行为规则
+- 发现有价值的改进 → `evolve(mode="suggest")` 建议
+- 用户确认 → `evolve(mode="apply")` 写入 SKILL.md
+- 历史可追溯 → `evolution_history()`
+
+---
+
 ## 记忆系统（自动运行）
 
 | 层次 | 功能 | 运行方式 |
@@ -33,11 +53,27 @@
 | L3a | 知识图谱（实体/事实） | AI 自动提取和保存 |
 | L3b | 技能/模式 | AI 自动保存和复用 |
 | L4 | 元记忆（冲突检测/合并） | AI 自动扫描和维护 |
+| **L5** | **自我进化（行为规则优化）** | **AI 自动评估 + evolve() 写入** |
 
 三层存储：
 - **用户画像**（`scope=user`）→ 跨项目的个人偏好、风格、习惯
 - **项目知识**（`scope=project`）→ 当前项目的实体、事实、技能
 - **会话摘要** → 每次会话结束时自动保存，下次自动恢复
+
+---
+
+## 20 个 MCP 工具一览
+
+| 类别 | 工具 |
+|------|------|
+| 存储 | `save_fact`, `retain`, `edit_fact`, `delete_fact` |
+| 查询 | `recall`, `get_fact`, `search_skills`, `stats` |
+| 技能 | `save_skill`, `load_skills` |
+| 维护 | `diagnose`, `detect_conflicts`, `merge_entities`, `consolidate` |
+| 会话 | `load_memory_context`, `get_session`, `list_sessions` |
+| **进化** | **`evolve`**, **`evolution_history`** |
+
+共计 **20 个工具**，全部通过单一 `memory-unified` MCP 服务器提供。
 
 ---
 
@@ -69,7 +105,7 @@ bash setup.sh
 bash scripts/health-check.sh
 ```
 
-应看到全绿通过。
+应看到 11/11 全绿通过。
 
 ---
 
@@ -83,6 +119,7 @@ bash scripts/health-check.sh
 | 你说到之前提过的东西 | 自动从记忆中召回相关事实 |
 | 你透露了偏好或习惯 | 自动保存到用户画像 |
 | 你解决了某个问题 | 自动提取为可复用的技能 |
+| **用了 5 轮对话后** | **自动评估行为规则，必要时 suggest 进化** |
 | 会话结束 | 自动保存摘要，下次无缝续接 |
 
 如果需要手动操作，也随时可以用：
@@ -91,15 +128,17 @@ bash scripts/health-check.sh
 → memory-unified → save_fact(name="xxx", observations=["事实"])
 → memory-unified → recall(query="xxx")
 → memory-unified → consolidate(summary="xxx")
+→ memory-unified → evolve(changes=[...], mode="suggest")
 ```
 
-完整工具列表见 `SKILL.md`。
+完整行为定义见 `SKILL.md`。
 
 ---
 
 ## 架构
 
 ```
+L5  自我进化             evolve() 写入 SKILL.md
 L4  元记忆               memory-unified (Rust)
 L3a 语义知识             冲突检测/合并/诊断
 L3b 程序技能             技能提取/浏览
@@ -111,13 +150,15 @@ L0  感官捕获             open-mem hooks
 
 **单一 MCP 二进制，内存更低、配置更简、API 统一。**
 
+**进化闭环：** 使用 → 评估 → 建议 → 确认 → 写入 → 更好的使用
+
 ---
 
 ## 项目结构
 
 ```
 human-memory/
-├── SKILL.md                    # 记忆行为定义（自动加载）
+├── SKILL.md                    # 记忆行为定义（含自我进化规则）
 ├── references/
 │   └── MEMORY_ARCHITECTURE.md
 ├── scripts/
@@ -126,8 +167,8 @@ human-memory/
 │   ├── Cargo.toml
 │   ├── src/
 │   │   ├── main.rs
-│   │   ├── protocol.rs
-│   │   └── storage.rs          # SQLite 存储 + 去重 + 冲突检测
+│   │   ├── protocol.rs         # 20 个 MCP 工具，含 evolve 处理
+│   │   └── storage.rs          # SQLite + evolutions 表
 │   └── target/release/
 │       └── memory-unified      # 编译产物（~3M）
 ├── .open-mem/
